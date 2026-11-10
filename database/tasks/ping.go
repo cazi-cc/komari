@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
@@ -28,6 +29,7 @@ func AddPingTask(clients []string, defaultOn bool, name string, target, taskType
 		Type:            taskType,
 		Target:          target,
 		Interval:        interval,
+		IntervalHistory: []models.PingIntervalChange{{At: time.Now().UTC(), Interval: interval}},
 		ProbeConfig:     normalizedConfig,
 		SchedulePhaseMS: -1,
 	}
@@ -85,7 +87,7 @@ func EditPingTask(tasks []*models.PingTask) error {
 	db := dbcore.GetDBInstance()
 	for _, task := range tasks {
 		var existing models.PingTask
-		if err := db.Select("id", "managed_by_tcp_task").First(&existing, "id = ?", task.Id).Error; err != nil {
+		if err := db.First(&existing, "id = ?", task.Id).Error; err != nil {
 			return err
 		}
 		if existing.ManagedByTCPTask > 0 {
@@ -109,9 +111,17 @@ func EditPingTask(tasks []*models.PingTask) error {
 			"schedule_phase_ms": -1,
 			"schedule_interval": 0,
 		}
-		result := db.Model(&models.PingTask{}).Where("id = ?", task.Id).Updates(updates)
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&models.PingTask{}).Where("id = ?", task.Id).Updates(updates)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			return savePingIntervalHistory(tx, task.Id, updatedPingIntervalHistory(existing, task.Interval, time.Now().UTC()))
+		}); err != nil {
+			return err
 		}
 	}
 	return ReloadProbeSchedules()

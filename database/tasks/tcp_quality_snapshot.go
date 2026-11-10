@@ -222,6 +222,7 @@ func buildTCPQualitySnapshot(ctx context.Context, task models.TCPQualityTask, ho
 	}
 	observations := make([]tcpQualityObservation, 0)
 	controlSummaries := make(map[string]tcpQualityControlSummary)
+	probeErrors := make(map[string]string)
 	revisions := make(map[string]struct{})
 	for _, run := range runs {
 		results, err := DecodeTCPQualityResults(run.Payload)
@@ -230,6 +231,9 @@ func buildTCPQualitySnapshot(ctx context.Context, task models.TCPQualityTask, ho
 		}
 		revisions[run.CatalogRevision] = struct{}{}
 		for _, result := range results {
+			if result.Mode == "standard" && !tcpQualityResultUsable(result) && tcpQualityResultMatchesSelectedTarget(labelKeys, result) {
+				probeErrors[run.Client] = result.ErrorCode
+			}
 			if result.Mode == "experimental_standard" {
 				summary := controlSummaries[run.Client]
 				summary.Sent += result.ControlSamplesSent
@@ -279,7 +283,7 @@ func buildTCPQualitySnapshot(ctx context.Context, task models.TCPQualityTask, ho
 
 	nodeTargets := aggregateTCPQualityObservations(task, hours, observations, scoreConfig)
 	scoreTCPQualityTargets(task, clientOrder, labels, nodeTargets, scoreConfig)
-	icmpScores, err := buildTCPQualityICMPScores(ctx, task, start, now, clientOrder)
+	icmpScores, err := buildTCPQualityICMPScores(ctx, task, start, now, clientOrder, clientMap)
 	if err != nil {
 		return tcpQualitySnapshot{}, err
 	}
@@ -340,6 +344,13 @@ func buildTCPQualitySnapshot(ctx context.Context, task models.TCPQualityTask, ho
 	for _, uuid := range clientOrder {
 		client := clientMap[uuid]
 		node := buildTCPQualitySnapshotNode(task, hours, client, labels, nodeTargets[uuid], icmpScores[uuid], observations, controlSummaries[uuid], scoreConfig)
+		if node.Standard.Runs == 0 {
+			if reason := tcpQualityProbeErrorReason(probeErrors[uuid]); reason != "" {
+				node.Reason = joinReason(reason, node.Reason)
+				node.Diagnostics = []string{reason}
+				node.LossGuardCap = nil
+			}
+		}
 		snapshot.Nodes = append(snapshot.Nodes, node)
 	}
 	rankTCPQualityNodes(snapshot.Nodes)
@@ -365,6 +376,21 @@ func tcpQualityResultUsable(result v2.TCPQualityTargetResult) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func tcpQualityProbeErrorReason(code string) string {
+	switch code {
+	case "nping_unavailable":
+		return "节点缺少 nping 检测工具，尚未发出有效 TCP 探测；这不代表线路丢包"
+	case "nping_error":
+		return "节点 TCP 检测工具运行失败，请检查工具与运行权限"
+	case "parse_error", "partial_parse":
+		return "节点 TCP 检测结果解析失败，未将其当作线路丢包"
+	case "timeout":
+		return "节点 TCP 检测进程超时，未获得完整检测结果"
+	default:
+		return ""
 	}
 }
 
@@ -1010,7 +1036,7 @@ type icmpNodeAggregate struct {
 	P95Values    []float64
 }
 
-func buildTCPQualityICMPScores(ctx context.Context, task models.TCPQualityTask, start, end time.Time, clients []string) (map[string]*float64, error) {
+func buildTCPQualityICMPScores(ctx context.Context, task models.TCPQualityTask, start, end time.Time, clients []string, clientMap map[string]models.Client) (map[string]*float64, error) {
 	result := make(map[string]*float64)
 	if len(task.ICMPTaskIDs) == 0 {
 		return result, nil
@@ -1043,11 +1069,8 @@ func buildTCPQualityICMPScores(ctx context.Context, task models.TCPQualityTask, 
 		if err != nil {
 			return nil, err
 		}
-		expected := int(math.Floor(end.Sub(start).Seconds() / float64(pingTask.Interval)))
-		if expected < 1 {
-			expected = 1
-		}
 		for _, uuid := range clients {
+			expected := maxInt(1, expectedPingSamples(pingTask, start, end, clientMap[uuid].CreatedAt))
 			lossPoint, hasLoss := loss[uuid]
 			p50Point, hasP50 := p50[uuid]
 			p95Point, hasP95 := p95[uuid]

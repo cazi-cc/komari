@@ -641,6 +641,7 @@ func syncManagedTCPQualityICMPTask(tx *gorm.DB, task *models.TCPQualityTask, tar
 		pingTask = models.PingTask{
 			Name: task.Name, Clients: append(models.StringArray{}, task.Clients...), DefaultOn: task.DefaultOn,
 			Type: "icmp", Target: target.Address, Interval: task.ICMPInterval,
+			IntervalHistory: []models.PingIntervalChange{{At: time.Now().UTC(), Interval: task.ICMPInterval}},
 			ProbeConfig:     models.ProbeConfig{SampleCount: 1, TimeoutMS: 3000, PreferredIP: strconv.Itoa(target.IPVersion)},
 			SchedulePhaseMS: -1, ManagedByTCPTask: task.Id, CatalogTargetKey: target.Key,
 		}
@@ -669,6 +670,11 @@ func syncManagedTCPQualityICMPTask(tx *gorm.DB, task *models.TCPQualityTask, tar
 	}
 	if err := tx.Model(&models.PingTask{}).Where("id = ?", pingTask.Id).Updates(updates).Error; err != nil {
 		return 0, err
+	}
+	if pingTask.Interval != task.ICMPInterval {
+		if err := savePingIntervalHistory(tx, pingTask.Id, updatedPingIntervalHistory(pingTask, task.ICMPInterval, time.Now().UTC())); err != nil {
+			return 0, err
+		}
 	}
 	return pingTask.Id, nil
 }

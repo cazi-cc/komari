@@ -80,20 +80,26 @@ type ProbeResultDetails struct {
 }
 
 // PingTask 表示一次延迟监测任务配置。
+type PingIntervalChange struct {
+	At       time.Time `json:"at"`
+	Interval int       `json:"interval"`
+}
+
 type PingTask struct {
-	Id               uint        `json:"id,omitempty" gorm:"primaryKey;autoIncrement"`
-	Weight           int         `json:"weight" gorm:"type:int;not null;default:0;index"`
-	Name             string      `json:"name" gorm:"type:varchar(255);not null;index"`
-	Clients          StringArray `json:"clients" gorm:"type:longtext"`
-	DefaultOn        bool        `json:"default_on" gorm:"column:all_clients;not null;default:false"` // 新加入的服务器是否自动开启此监测；现有服务器不受此字段影响
-	Type             string      `json:"type" gorm:"type:varchar(12);not null;default:'icmp'"`        // icmp tcp http
-	Target           string      `json:"target" gorm:"type:varchar(255);not null"`                    // Ping 目标地址
-	Interval         int         `json:"interval" gorm:"type:int;not null;default:60"`                // 间隔时间
-	ProbeConfig      ProbeConfig `json:"probe_config,omitempty" gorm:"type:longtext;not null;default:'{}'"`
-	SchedulePhaseMS  int64       `json:"-" gorm:"not null;default:-1"`
-	ScheduleInterval int         `json:"-" gorm:"not null;default:0"`
-	ManagedByTCPTask uint        `json:"managed_by_tcp_task,omitempty" gorm:"not null;default:0;index"`
-	CatalogTargetKey string      `json:"catalog_target_key,omitempty" gorm:"type:varchar(96);not null;default:'';index"`
+	Id               uint                 `json:"id,omitempty" gorm:"primaryKey;autoIncrement"`
+	Weight           int                  `json:"weight" gorm:"type:int;not null;default:0;index"`
+	Name             string               `json:"name" gorm:"type:varchar(255);not null;index"`
+	Clients          StringArray          `json:"clients" gorm:"type:longtext"`
+	DefaultOn        bool                 `json:"default_on" gorm:"column:all_clients;not null;default:false"` // 新加入的服务器是否自动开启此监测；现有服务器不受此字段影响
+	Type             string               `json:"type" gorm:"type:varchar(12);not null;default:'icmp'"`        // icmp tcp http
+	Target           string               `json:"target" gorm:"type:varchar(255);not null"`                    // Ping 目标地址
+	Interval         int                  `json:"interval" gorm:"type:int;not null;default:60"`                // 间隔时间
+	IntervalHistory  []PingIntervalChange `json:"-" gorm:"serializer:json;type:text;not null;default:'[]'"`
+	ProbeConfig      ProbeConfig          `json:"probe_config,omitempty" gorm:"type:longtext;not null;default:'{}'"`
+	SchedulePhaseMS  int64                `json:"-" gorm:"not null;default:-1"`
+	ScheduleInterval int                  `json:"-" gorm:"not null;default:0"`
+	ManagedByTCPTask uint                 `json:"managed_by_tcp_task,omitempty" gorm:"not null;default:0;index"`
+	CatalogTargetKey string               `json:"catalog_target_key,omitempty" gorm:"type:varchar(96);not null;default:'';index"`
 }
 
 // TCPQualityTask configures scheduled raw TCP SYN quality probes. Targets are
